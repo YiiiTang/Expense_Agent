@@ -6,6 +6,7 @@ from database import get_connection
 
 VALID_CATEGORIES = {"餐飲", "交通", "娛樂", "學習", "生活", "其他"}
 
+
 def record_expense(date: str, item: str, amount: float, category: str) -> str:
     """工具 1：寫入單筆消費紀錄"""
     try:
@@ -41,8 +42,56 @@ def record_expense(date: str, item: str, amount: float, category: str) -> str:
         return json.dumps({"status": "error", "message": f"資料庫寫入異常: {str(e)}"}, ensure_ascii=False)
 
 
+def update_expense(
+    expense_id: int,
+    item: Optional[str] = None,
+    amount: Optional[float] = None,
+    category: Optional[str] = None,
+    date: Optional[str] = None,
+) -> str:
+    """工具 2（作業三新增）：依據交易 ID 修改既有消費紀錄，支援跨輪指代更正"""
+    try:
+        if amount is not None and amount <= 0:
+            return json.dumps({"status": "error", "message": "修改後的金額必須大於 0"}, ensure_ascii=False)
+        if category is not None and category not in VALID_CATEGORIES:
+            return json.dumps({"status": "error", "message": f"無效類別 '{category}'"}, ensure_ascii=False)
+        if date is not None:
+            datetime.strptime(date, "%Y-%m-%d")
+
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT id, date, item, amount, category FROM expenses WHERE id = ?", (expense_id,))
+            existing = cursor.fetchone()
+            if not existing:
+                return json.dumps({"status": "error", "message": f"找不到編號為 {expense_id} 的消費紀錄"}, ensure_ascii=False)
+
+            new_date = date if date is not None else existing["date"]
+            new_item = item if item is not None else existing["item"]
+            new_amount = float(amount) if amount is not None else existing["amount"]
+            new_category = category if category is not None else existing["category"]
+
+            cursor.execute(
+                "UPDATE expenses SET date = ?, item = ?, amount = ?, category = ? WHERE id = ?",
+                (new_date, new_item, new_amount, new_category, expense_id),
+            )
+            conn.commit()
+
+        return json.dumps(
+            {
+                "status": "success",
+                "expense_id": expense_id,
+                "updated_data": {"date": new_date, "item": new_item, "amount": new_amount, "category": new_category},
+            },
+            ensure_ascii=False,
+        )
+    except ValueError:
+        return json.dumps({"status": "error", "message": "日期格式錯誤，必須為 YYYY-MM-DD"}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"status": "error", "message": f"更新失敗: {str(e)}"}, ensure_ascii=False)
+
+
 def query_expenses(start_date: str, end_date: str, category: Optional[str] = None) -> str:
-    """工具 2：依時間區間與類別查詢消費明細與總和"""
+    """工具 3：依時間區間與類別查詢消費明細與總和"""
     try:
         datetime.strptime(start_date, "%Y-%m-%d")
         datetime.strptime(end_date, "%Y-%m-%d")
@@ -78,7 +127,7 @@ def query_expenses(start_date: str, end_date: str, category: Optional[str] = Non
 
 
 def diagnose_budget_status(month: str, category: str) -> str:
-    """工具 3：計算預算使用率、燈號狀態、Top 3 高額消費與月底前剩餘日均額度"""
+    """工具 4：計算預算使用率、燈號狀態、Top 3 高額消費與月底前剩餘日均額度"""
     try:
         year, mon = map(int, month.split("-"))
         if category not in VALID_CATEGORIES:
@@ -109,7 +158,6 @@ def diagnose_budget_status(month: str, category: str) -> str:
         else:
             light = "GREEN_OK (<80%)"
 
-        # 計算當月剩餘天數（若查詢非當月則以該月總天數估算）
         now = datetime.now()
         last_day = calendar.monthrange(year, mon)[1]
         if now.year == year and now.month == mon:
@@ -141,7 +189,7 @@ def diagnose_budget_status(month: str, category: str) -> str:
 
 
 def set_category_budget(category: str, monthly_limit: float) -> str:
-    """工具 4：設定或更新類別月度預算上限"""
+    """工具 5：設定或更新類別月度預算上限"""
     try:
         if category not in VALID_CATEGORIES:
             return json.dumps({"status": "error", "message": f"無效類別 '{category}'"}, ensure_ascii=False)
@@ -164,7 +212,6 @@ def set_category_budget(category: str, monthly_limit: float) -> str:
         return json.dumps({"status": "error", "message": f"預算設定失敗: {str(e)}"}, ensure_ascii=False)
 
 
-# 供 LLM Function Calling 使用的 Tool Schema
 TOOLS_SCHEMA = [
     {
         "type": "function",
@@ -184,6 +231,28 @@ TOOLS_SCHEMA = [
                     },
                 },
                 "required": ["date", "item", "amount", "category"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_expense",
+            "description": "依據交易編號 (expense_id) 修改既有消費紀錄的金額、品項、類別或日期。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "expense_id": {"type": "integer", "description": "要修改的消費紀錄編號 ID"},
+                    "item": {"type": "string", "description": "新的品項名稱（選填）"},
+                    "amount": {"type": "number", "description": "新的消費金額（選填，必須大於0）"},
+                    "category": {
+                        "type": "string",
+                        "enum": ["餐飲", "交通", "娛樂", "學習", "生活", "其他"],
+                        "description": "新的消費分類（選填）",
+                    },
+                    "date": {"type": "string", "description": "新的消費日期 YYYY-MM-DD（選填）"},
+                },
+                "required": ["expense_id"],
             },
         },
     },
@@ -245,6 +314,7 @@ TOOLS_SCHEMA = [
 
 TOOL_DISPATCHER = {
     "record_expense": record_expense,
+    "update_expense": update_expense,
     "query_expenses": query_expenses,
     "diagnose_budget_status": diagnose_budget_status,
     "set_category_budget": set_category_budget,
