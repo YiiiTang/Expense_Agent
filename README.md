@@ -86,7 +86,8 @@ expense-react-agent/
 │   ├── agent.py          # ReAct Agent 核心與推理迴圈
 │   ├── tools.py          # 財務工具函式、JSON Schema 與工具分派
 │   ├── database.py       # SQLite 連線與資料表初始化
-│   └── demo.py           # 自動化展示與測試腳本
+│   ├── demo.py           # 作業二自動化展示與測試腳本
+│   └── evaluate.py       # 作業三自動化展示與測試腳本
 │
 ├── data/
 │   └── finance.db        # SQLite 資料庫（執行時自動建立）
@@ -105,7 +106,8 @@ expense-react-agent/
 | `src/agent.py` | 封裝 `ExpenseReActAgent`，負責 LLM 呼叫、Thought／Action／Observation 流程及推理迴圈控制。透過 OpenAI 相容 API 連接 Ollama，並注入系統提示詞。 |
 | `src/tools.py` | 定義 Agent 可使用的財務工具、`TOOLS_SCHEMA` 與 `TOOL_DISPATCHER`，負責參數驗證及工具分派。 |
 | `src/database.py` | 管理 SQLite 連線與資料表初始化。預設讀取 `DB_PATH`；若未設定，資料庫路徑為 `/app/data/finance.db`。初始化時建立 `expenses` 與 `budgets` 資料表，並寫入六大分類的預設月預算。 |
-| `src/demo.py` | 執行預設展示情境，示範設定預算、連續記錄多筆消費及預算診斷，方便觀察多工具呼叫與 Agent 執行流程。 |
+| `src/demo.py` | 作業二執行預設展示情境，示範設定預算、連續記錄多筆消費及預算診斷，方便觀察多工具呼叫與 Agent 執行流程。 |
+| `src/evaluate.py` | 作業三功能強化的十一個測試集情境，同時與作業二的內容進行比較。 |
 | `src/__init__.py` | 將 `src` 標示為 Python 套件目錄。 |
 
 ### 財務工具一覽
@@ -261,7 +263,7 @@ docker run --rm -it \
 
 > 請先確認主機上的 `data/` 目錄存在；若尚未建立，可先執行 `mkdir -p data`。Windows PowerShell 可使用 `New-Item -ItemType Directory -Force data`。
 
-### 步驟 5：執行自動化 Demo
+### 步驟 5：執行自動化 demo.py ( evaluate.py 同理，只需替換檔案名稱)
 
 若想直接觀看預設測試情境及多工具連續呼叫結果，可覆寫容器的預設啟動指令：
 
