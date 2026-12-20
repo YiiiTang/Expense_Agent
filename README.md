@@ -1,139 +1,114 @@
 # Expense ReAct Agent
-### 個人記帳與預算超支診斷智慧代理系統
+### 個人記帳與預算超支診斷智慧代理系統（v3.0 期末正式版）
 
-以自然語言完成記帳、消費查詢與預算診斷的本地 AI 財務助理。
+以自然語言與本地離線語音完成記帳、消費查詢、跨輪修正與預算超支診斷的本地 AI 財務助理。
 
 ---
 
 ## 專案簡介
 
-**Expense ReAct Agent** 是一套以 **ReAct（Reasoning + Acting）** 架構設計的命令列（CLI）個人財務智慧代理系統。使用者可以透過自然語言輸入消費內容，系統會由大型語言模型（LLM）理解需求，再透過 Function Calling 呼叫對應的財務工具，完成資料新增、查詢與預算分析。
+**Expense ReAct Agent** 是一套以 **ReAct（Reasoning + Acting）** 架構設計的個人財務智慧代理系統，同時支援 **FastAPI Web 圖形介面（含本地離線語音記帳與即時儀表板）** 與 **命令列（CLI）** 兩種操作模式。使用者只需透過口語文字或麥克風語音輸入消費內容，系統即會由本地大型語言模型（LLM）解析意圖，並透過 Function Calling 呼叫白名單內的 7 個 Python 財務工具，完成帳務讀寫與精確預算運算。
 
-本專案預設串接本機 **Ollama**，使用 `qwen2.5:7b` 模型，並以 **SQLite** 儲存消費紀錄及預算設定。除了單筆記帳，也支援從同一句話中辨識多筆消費、自動分類，以及檢查各類別的預算使用情形與超支風險。
+本專案預設串接本機 **Ollama** 執行 `qwen2.5:7b` 模型，語音辨識採用 **faster-whisper（int8 量化）** 離線轉錄，資料儲存採用啟用 **WAL 模式與雙索引** 的 **SQLite 3** 資料庫，所有個人財務資料全程留存於本機，兼顧操作效率與隱私安全。
 
-### 核心功能
+### 核心特色與功能
 
-- **自然語言記帳**：直接輸入日常消費描述，不必手動填寫表單。
-- **多筆消費拆分**：從一句話中辨識多筆不同金額或類別的消費。
-- **消費紀錄查詢**：依日期區間及消費類別查詢歷史紀錄與金額總和。
-- **預算管理**：新增或更新各消費類別的每月預算上限。
-- **預算風險診斷**：計算預算使用率、剩餘預算、每日可用額度及高額消費。
-- **本地模型與資料儲存**：透過 Ollama 執行模型，並使用 SQLite 保存資料。
-
----
-
-## 專案目標
-
-本專案將大型語言模型的自然語言理解能力，結合 ReAct Agent 的工具使用機制與 SQLite 資料管理，打造一個能夠理解使用者記帳需求、執行實際資料操作，並提供預算風險提示的個人財務助理。
-
-相較於傳統需要手動選擇分類、輸入金額及逐筆儲存的記帳方式，使用者只需透過自然語言描述消費，即可完成記帳與預算檢視，讓日常財務管理更加直覺且有效率。
+- **自然語言與離線語音記帳**：支援文字輸入與瀏覽器麥克風錄音（本地 `faster-whisper` 轉繁體中文）。
+- **單句多筆拆分與跨輪指代修正**：可於一句話內拆解多筆跨類別消費，並透過 Session Memory 追蹤交易編號，支援「把剛剛那筆改成 90 元／生活類」修改及精準刪除單筆紀錄。
+- **多維度與關鍵字歷史查詢**：依日期區間、消費類別與品項關鍵字（`keyword` SQL 模糊搜尋）查詢歷史明細與總金額。
+- **主動預算預警與跨類別調撥建議**：每次入帳與修改後自動檢查預算水位；達 **80% 黃燈** 或 **100% 紅燈** 時主動發出預警、列出 Top 3 高額消費根因、試算月底前日均可用額度，並提出跨類別安全調撥建議。
+- **跨月消費趨勢分析（MoM）**：自動比較指定月份與上月的總支出變化、月增減率（MoM）與各類別佔比。
+- **多層安全防護與自我稽核（v3.0）**：內建 **Input Guardrails**（0.0 秒攔截負數、零元、缺額、非法日期與惡意刪庫）、**Clean-Context Retry**（防多輪對話漏叫或誤選工具）、**Loop Control**（5 步上限、唯讀去重、連錯 2 次熔斷）與 **Self-Reflection**（數值稽核與異常降級附加明細）。
+- **即時視覺化儀表板與 CSV 匯出**：Web 介面即時顯示六大類別預算進度條、可摺疊 ReAct 執行追蹤面板，並支援一鍵匯出含 UTF-8 BOM 的 CSV 檔案。
 
 ---
 
 ## 系統架構與運作流程
 
-系統以 ReAct 流程串接語言模型與財務工具，讓模型依照使用者需求決定要呼叫哪些工具，再根據工具回傳結果組織回答。
+系統採用「宿主機 Ollama 推論服務 ＋ Podman 容器應用核心」的五層解耦架構，所有金額加總、使用率百分比與日均試算均委派給確定性 Python 工具與 SQLite 執行，消除 LLM 算術幻覺。
 
 ```text
-使用者自然語言輸入
-        │
-        ▼
-   CLI 互動介面
-     (main.py)
-        │
-        ▼
- ReAct Agent 核心
-    (agent.py)
-        │
-        ├── Thought：分析使用者需求
-        │
-        ├── Action：選擇並呼叫財務工具
-        │       │
-        │       ▼
-        │    tools.py
-        │       │
-        │       ▼
-        │    database.py
-        │       │
-        │       ▼
-        │    SQLite 資料庫
-        │
-        └── Observation：讀取工具執行結果
-                │
-                ▼
-          整理並回覆使用者
+使用者文字 / 語音輸入 (Web UI + faster-whisper / CLI)
+                    │
+                    ▼
+   1. Input Guardrails & Session State (agent.py)
+      • 0.0 秒攔截負數 / 零元 / 缺額 / 非法日期 / 惡意刪庫
+      • 保留近 5 輪對話與交易 ID 清單 (last_expense_ids)
+                    │
+                    ▼
+   2. ReAct 核心推理引擎 (Ollama / qwen2.5:7b, temp=0.0)
+      • Thought → Action → Observation (max_steps=5)
+      • Clean-Context Retry 防多輪錨定漏叫或誤選工具
+      • 唯讀工具去重 / 連續失敗 2 次熔斷
+                    │
+         ┌──────────┴──────────┐
+         ▼                     ▼
+  3. 7 個財務工具         4. Self-Reflection 稽核
+     (src/tools.py)          • 核對金額 / 使用率 / 分類 / Top 3
+         │                   • 異常自動降級附加【系統數據稽核明細】
+         ▼                     │
+  SQLite WAL 資料庫            ▼
+  (data/finance.db)    回覆使用者 + 寫入 logs/trace.jsonl
 ```
-
-### ReAct 執行階段
-
-1. **Thought（思考）**：分析使用者輸入，判斷需要記帳、查詢、調整預算或執行預算診斷。
-2. **Action（行動）**：透過 Function Calling 選擇適合的工具，並傳入所需參數。
-3. **Observation（觀察）**：取得工具執行結果，例如新增紀錄、查詢金額或預算使用率。
-4. **迭代與回覆**：若任務尚未完成，Agent 可繼續呼叫工具；完成後再依據工具結果產生自然語言回覆。
-
-> **數據處理原則：** 涉及消費金額、統計結果及預算使用率時，應以資料庫或工具實際回傳的結果為準，不應由語言模型自行推算後當成資料庫結果。
 
 ---
 
 ## 專案目錄與檔案說明
 
 ```text
-expense-react-agent/
+Expense_Agent/
 │
 ├── src/
 │   ├── __init__.py       # Python 套件初始化宣告
-│   ├── main.py           # CLI 互動式主程式進入點
-│   ├── agent.py          # ReAct Agent 核心與推理迴圈
-│   ├── tools.py          # 財務工具函式、JSON Schema 與工具分派
-│   ├── database.py       # SQLite 連線與資料表初始化
-│   ├── demo.py           # 作業二自動化展示與測試腳本
-│   └── evaluate.py       # 作業三自動化展示與測試腳本
+│   ├── web_app.py        # FastAPI 後端 API、語音接收、CSV 匯出與 agent_lock 併發控制
+│   ├── stt.py            # LocalWhisperSTT 本地離線語音辨識模組（faster-whisper）
+│   ├── main.py           # CLI 互動式 REPL 主程式進入點
+│   ├── agent.py          # ExpenseReActAgent 核心（Guardrails / ReAct / Clean-Context Retry / Reflection）
+│   ├── tools.py          # 7 個財務工具函式、TOOLS_SCHEMA 與白名單 TOOL_DISPATCHER
+│   ├── database.py       # SQLite WAL 連線管理、雙索引建置、init_db() 與測試用 reset_db()
+│   ├── demo.py           # 作業二自動化展示腳本
+│   └── evaluate.py       # 作業三功能強化對照測試腳本
 │
-├── data/
-│   └── finance.db        # SQLite 資料庫（執行時自動建立）
+├── static/
+│   └── index.html        # 雙欄式 Web 前端介面（對話、麥克風錄音、ReAct 追蹤、預算儀表板）
 │
-├── .env                  # 環境變數設定（需自行建立）
+├── tests/
+│   ├── test_unit.py      # pytest 單元測試（6 大測試函式，隔離 tmp_path DB）
+│   ├── eval_agent.py     # 20 題端對端自動化評測與 Markdown 報告生成器
+│   └── test_cases.json   # 20 題標準化測試集（TC-01～TC-20）
+│
+├── documents/            # 正式版專案規劃文件、期末技術報告與 evaluation_report.md
+├── data/                 # SQLite 資料庫 Volume 掛載目錄（finance.db、eval_test.db）
+├── logs/                 # Agent 執行軌跡紀錄（trace.jsonl）
+├── models/               # faster-whisper 本地模型快取目錄
+│
+├── .env / .env.example   # 環境變數設定檔與範本
 ├── requirements.txt      # Python 相依套件清單
-├── Dockerfile            # Docker／Podman 映像檔建置設定
+├── Containerfile         # Podman／Docker 映像檔建置設定
 └── README.md             # 專案說明文件
 ```
 
-### 核心程式模組
+### 財務工具一覽（共 7 個）
 
-| 檔案 | 功能與職責 |
-|---|---|
-| `src/main.py` | 提供終端機互動介面（REPL）；載入 `.env`、設定 UTF-8 輸入輸出、初始化資料庫並啟動 Agent。支援 `exit`／`quit` 離開，也會處理缺少互動終端機時可能發生的 `EOFError`。 |
-| `src/agent.py` | 封裝 `ExpenseReActAgent`，負責 LLM 呼叫、Thought／Action／Observation 流程及推理迴圈控制。透過 OpenAI 相容 API 連接 Ollama，並注入系統提示詞。 |
-| `src/tools.py` | 定義 Agent 可使用的財務工具、`TOOLS_SCHEMA` 與 `TOOL_DISPATCHER`，負責參數驗證及工具分派。 |
-| `src/database.py` | 管理 SQLite 連線與資料表初始化。預設讀取 `DB_PATH`；若未設定，資料庫路徑為 `/app/data/finance.db`。初始化時建立 `expenses` 與 `budgets` 資料表，並寫入六大分類的預設月預算。 |
-| `src/demo.py` | 作業二執行預設展示情境，示範設定預算、連續記錄多筆消費及預算診斷，方便觀察多工具呼叫與 Agent 執行流程。 |
-| `src/evaluate.py` | 作業三功能強化的十一個測試集情境，同時與作業二的內容進行比較。 |
-| `src/__init__.py` | 將 `src` 標示為 Python 套件目錄。 |
-
-### 財務工具一覽
-
-`src/tools.py` 提供以下四個核心工具：
+`src/tools.py` 透過白名單 `TOOL_DISPATCHER` 提供以下 7 個工具（`reset_db()` 僅供開發與自動化測試使用，絕不暴露給 LLM）：
 
 | 工具名稱 | 用途 |
 |---|---|
-| `record_expense` | 驗證消費日期與金額，將單筆消費寫入 `expenses` 資料表。 |
-| `query_expenses` | 依日期區間及指定類別查詢消費明細與金額總和。 |
-| `diagnose_budget_status` | 計算指定月份、指定類別的預算使用率、預警狀態、剩餘日均可用額度，以及該類別前三高額消費。 |
-| `set_category_budget` | 新增或更新指定消費類別的每月預算上限。 |
-
-### 環境與部署檔案
-
-- **`.env`**：集中管理 LLM API 位址、API Key、模型名稱及資料庫路徑，避免將環境設定直接寫在程式碼中。
-- **`requirements.txt`**：列出專案執行所需的 Python 套件。
-- **`Dockerfile`**：以 `python:3.11-slim` 為基礎映像，安裝相依套件、複製程式碼、建立 `/app/data` 目錄，並以 `python src/main.py` 作為預設啟動指令。
+| `record_expense` | 驗證參數並寫入單筆消費，自動回傳即時預算水位（主動預警觸發器）。 |
+| `update_expense` | 依交易 ID 修改既有消費的金額、品項、類別或日期，並重算預算水位。 |
+| `delete_expense` | 依交易 ID 精準刪除單筆誤記消費（批次刪庫仍由 Guardrails 攔截）。 |
+| `query_expenses` | 依日期區間、類別與品項關鍵字（`keyword`）查詢消費明細、筆數與總金額。 |
+| `diagnose_budget_status` | 計算單類別或全類別使用率、紅黃綠燈號、Top 3 高額消費、日均額度與跨類別調撥建議。 |
+| `analyze_spending_trends` | 比較指定月份與上月消費趨勢（MoM 增減率、各類別變化與佔比）。 |
+| `set_category_budget` | 新增或更新指定消費類別的每月預算上限（UPSERT）。 |
 
 ---
 
 ## 預算分類與診斷規則
 
-### 六大消費分類
+### 六大消費分類與預設基準月預算
 
-系統初始化時會建立以下六種消費分類及預設每月預算，目前這個功能只是方便進行測試而已：
+初始化時透過 `INSERT OR IGNORE` 建立六類基準預算（使用者可隨時透過 `set_category_budget` 調整覆寫）：
 
 | 消費類別 | 預設月預算 |
 |---|---:|
@@ -147,254 +122,137 @@ expense-react-agent/
 
 ### 三級預算預警機制
 
-系統依照「預算使用率」判斷目前的預算狀態：
-
 | 狀態 | 判斷條件 | 系統意義 |
 |---|---:|---|
 | `GREEN_OK` | 使用率 < 80% | 預算使用正常。 |
-| `WARNING_80%` | 80% ≤ 使用率 < 100% | 進入預算警戒區，提醒使用者留意後續支出，並提供前三高額消費與每日可用額度等資訊。 |
-| `RED_ALERT` | 使用率 ≥ 100% | 已達到或超過預算上限，觸發超支警示。 |
-
-**計算方式**
-
-- 預算使用率 = 當月該類別累計支出 ÷ 該類別月預算 × 100%
-- 剩餘預算 = 該類別月預算 − 當月該類別累計支出
-- 每日可用額度（`daily_allowance`）及前三高額消費（`top3_expenses`）由 `diagnose_budget_status` 工具計算並回傳。
-
-> 若剩餘預算為負數，代表該類別已超支。每日可用額度的實際計算方式，仍以程式中 `diagnose_budget_status` 的實作為準。
+| `WARNING_80%` | 80% ≤ 使用率 < 100% | 進入預算警戒區，主動列出 Top 3、剩餘日均額度與調撥建議。 |
+| `RED_ALERT` | 使用率 ≥ 100% | 已達或超過預算上限，觸發超支警示與跨類別調撥建議。 |
 
 ---
 
-## 環境需求與準備
+## 環境需求與環境變數（`.env`）
 
-開始執行前，請先確認已準備以下環境：
+開始執行前，請先確認已準備 **Python 3.11**、**Ollama**（已下載 `qwen2.5:7b`）以及 **Podman 或 Docker**（容器模式）：
 
-- Python 3.11
-- Ollama
-- `qwen2.5:7b` 模型
-- Docker 或 Podman（若要使用容器執行）
-
-### 1. 下載模型
-
-先確認 Ollama 已安裝，再下載本專案預設使用的模型：
-
-```bash
+```powershell
 ollama pull qwen2.5:7b
-```
-
-### 2. 啟動 Ollama
-
-```bash
 ollama serve
 ```
 
-若 Ollama 已經以背景服務方式啟動，通常不需要再開啟第二個服務程序。
+> 若 Ollama 已在背景執行，無須重複執行 `ollama serve`。容器內連線宿主機 Ollama 時，請確認設定 `OLLAMA_HOST=0.0.0.0:11434` 並放行防火牆 TCP Port 11434。
 
-**容器連線注意事項：** 若 Agent 在 Docker／Podman 容器內執行，而 Ollama 在主機上執行，Ollama 必須允許容器連線。請依作業系統及 Ollama 安裝方式設定服務監聽位址（例如 `OLLAMA_HOST=0.0.0.0:11434`），並確認防火牆及容器網路設定允許連線。不要將容器內的 `localhost` 誤當成主機的 `localhost`。
-
----
-
-## 安裝與執行方式
-
-本專案提供兩種執行方式，可依照使用情境選擇。
-
-## 方法一：使用 Docker／Podman（推薦）
-
-容器方式可以統一 Python 執行環境，並透過 Volume 將 SQLite 資料庫保存在主機上。
-
-### 步驟 1：確認相依套件
-
-確認專案根目錄中的 `requirements.txt` 至少包含：
-
-```text
-openai>=1.0.0
-python-dotenv>=1.0.0
-```
-
-### 步驟 2：建立環境變數檔
-
-在專案根目錄建立 `.env`。以下為容器連線設定範例；請依實際環境調整 Ollama 位址：
-
-```env
-LLM_BASE_URL=http://host.containers.internal:11434/v1
-LLM_API_KEY=ollama
-LLM_MODEL=qwen2.5:7b
-DB_PATH=/app/data/finance.db
-```
-
-- Podman 通常可使用 `host.containers.internal` 連接主機。
-- Docker Desktop 通常可使用 `host.docker.internal`。
-- 若 Docker 環境無法解析 `host.docker.internal`，可視環境需求搭配 `--add-host=host.docker.internal:host-gateway`。
-
-### 步驟 3：建置容器映像檔
-
-在專案根目錄執行：
-
-```bash
-# Podman
-podman build -t expense-agent .
-
-# Docker
-docker build -t expense-agent .
-```
-
-### 步驟 4：啟動互動式記帳系統
-
-```bash
-# Podman
-podman run --rm -it \
-  --env-file .env \
-  -v ./data:/app/data \
-  expense-agent
-
-# Docker
-docker run --rm -it \
-  --env-file .env \
-  -v ./data:/app/data \
-  expense-agent
-```
-
-**參數說明**
-
-- `--rm`：容器結束後自動移除容器。
-- `-it`：開啟互動式終端機，讓使用者能輸入記帳指令。
-- `--env-file .env`：載入環境變數。
-- `-v ./data:/app/data`：將主機的 `data/` 目錄掛載到容器，讓資料庫檔案在容器刪除後仍可保留。
-
-> 請先確認主機上的 `data/` 目錄存在；若尚未建立，可先執行 `mkdir -p data`。Windows PowerShell 可使用 `New-Item -ItemType Directory -Force data`。
-
-### 步驟 5：執行自動化 demo.py ( evaluate.py 同理，只需替換檔案名稱)
-
-若想直接觀看預設測試情境及多工具連續呼叫結果，可覆寫容器的預設啟動指令：
-
-```bash
-# Podman
-podman run --rm -it \
-  --env-file .env \
-  -v ./data:/app/data \
-  expense-agent python src/demo.py
-
-# Docker
-docker run --rm -it \
-  --env-file .env \
-  -v ./data:/app/data \
-  expense-agent python src/demo.py
-```
+| 環境變數 | 本機執行設定（PowerShell） | Podman 容器設定 | 說明 |
+|---|---|---|---|
+| `LLM_BASE_URL` | `http://localhost:11434/v1` | `http://host.containers.internal:11434/v1` | Ollama OpenAI 相容 API 位址（本機執行時會自動轉換） |
+| `LLM_API_KEY` | `ollama` | `ollama` | API 金鑰（本機填佔位值即可） |
+| `LLM_MODEL` | `qwen2.5:7b` | `qwen2.5:7b` | 預設推理與 Tool Calling 模型 |
+| `DB_PATH` | `./data/finance.db` | `/app/data/finance.db` | SQLite 資料庫檔案路徑 |
+| `AGENT_MAX_STEPS` | `5`（選填） | `5`（選填） | ReAct 最大推理步數上限 |
+| `WHISPER_MODEL` | `small`（選填） | `small`（選填） | `faster-whisper` 離線模型尺寸 |
 
 ---
 
-## 方法二：使用本機 Python 環境
+## 快速啟動指南
 
-若不使用容器，也可以直接在 Windows、macOS 或 Linux 執行。此方式請將 `.env` 中的 Ollama 位址設定為本機位址，並使用本機可寫入的資料庫路徑。
+### 方法一：本機虛擬環境啟動（Web 介面與語音記帳）
 
-### 步驟 1：建立並啟動虛擬環境
+在專案根目錄開啟 **Windows PowerShell**，依序執行：
 
-```bash
-# 建立虛擬環境
+```powershell
+# 1. 建立並啟動虛擬環境
 python -m venv .venv
-
-# Windows（PowerShell）
 .venv\Scripts\Activate.ps1
 
-# Windows（CMD）
-.venv\Scripts\activate.bat
+# 2. 安裝相依套件並鎖定 av 版本（避免 PyAV 19.x 移除 metadata_errors 造成語音失敗）
+python -m pip install -r requirements.txt
+python -m pip install --force-reinstall "av==18.1.0"
 
-# macOS / Linux
-source .venv/bin/activate
+# 3. 驗證執行環境與 av 版本
+python -c "import sys, av; print(sys.executable); print('av:', av.__version__)"
+
+# 4. 啟動 Web 伺服器（使用 python -m uvicorn 確保鎖定虛擬環境）
+python -m uvicorn src.web_app:app --host 127.0.0.1 --port 8000
 ```
 
-### 步驟 2：安裝相依套件
+啟動後於瀏覽器開啟：
+- **主操作介面**：`http://localhost:8000`
+- **API 文件介面**：`http://127.0.0.1:8000/docs`
 
-```bash
-pip install -r requirements.txt
+> **麥克風權限提醒：** 瀏覽器規定麥克風 API 僅能在 `localhost`、`127.0.0.1` 或 HTTPS 下使用，請勿開啟 `http://0.0.0.0:8000`。首次使用語音記帳會自動下載 Whisper `small` 模型至 `models/` 目錄。若想改用純文字 CLI 模式，請執行 `python src/main.py`。
+
+### 方法二：使用 Podman 容器建置與啟動
+
+確認 `requirements.txt` 已鎖定 `av>=11,<19`（或 `av==18.1.0`），並於 PowerShell 執行：
+
+```powershell
+# 1. 建置容器映像檔（Docker 使用者可改用 docker build）
+podman build -t expense-agent -f Containerfile .
+
+# 2. 建立掛載目錄並啟動容器（Windows PowerShell 單行指令）
+mkdir data, logs, models -Force
+podman run -d --name expense-agent -p 8000:8000 --env-file .env -v "${PWD}\data:/app/data" -v "${PWD}\logs:/app/logs" -v "${PWD}\models:/app/models" -v "${PWD}\static:/app/static" expense-agent
+
+# 3. 檢視日誌並開啟 http://localhost:8000
+podman logs -f expense-agent
 ```
 
-若尚未建立 `requirements.txt`，也可以先執行：
+- **啟動 CLI 互動模式（務必加 `-it` 避免 `EOFError`）**：
+  ```powershell
+  podman run --rm -it --env-file .env -v "${PWD}\data:/app/data" -v "${PWD}\logs:/app/logs" expense-agent python src/main.py
+  ```
+- **修改程式碼後重新建置**：
+  ```powershell
+  podman rm -f expense-agent
+  podman build -t expense-agent -f Containerfile .
+  ```
 
-```bash
-pip install openai python-dotenv
+---
+
+## 自動化測試與評測結果（v3.0）
+
+本專案提供「隔離單元測試」與「20 題端對端自動化評測」兩組驗證腳本（評測時將 `DB_PATH` 指向獨立測試檔，避免覆蓋日常帳本）：
+
+```powershell
+# 1. 執行單元測試（不需啟動 Ollama，使用 pytest 暫存資料庫）
+$env:PYTHONPATH="."; python -m pytest tests/test_unit.py -v
+
+# 2. 執行 20 題端對端評測（自動產出 documents/evaluation_report.md）
+$env:PYTHONPATH="."; $env:DB_PATH="./data/eval_test.db"; python tests/eval_agent.py
 ```
 
-### 步驟 3：設定本機版 `.env`
+### 三階段迭代量化比較（測試模型：`qwen2.5:7b`）
 
-在專案根目錄建立或修改 `.env`：
+| 驗證指標 (Metric) | v1 初測基準 | v2 強制工具檢核 | v3 Clean-Context Retry | 改善幅度（v1 → v3） |
+| --- | --- | --- | --- | --- |
+| 整體通過率 (Accuracy) | 18/20 (90.0%) | 19/20 (95.0%) | **20/20 (100.0%)** | **+10.0%** |
+| Tool 執行成功率 | 18/18 (100.0%) | 19/19 (100.0%) | **19/19 (100.0%)** | 維持 100.0% |
+| 平均 LLM 呼叫次數 | 1.50 次/題 | 1.80 次/題 | **1.80 次/題** | +0.30 次/題 |
+| 平均反應延遲 (Avg Latency) | 10.54 秒/題 | 12.33 秒/題 | **11.34 秒/題** | +0.80 秒（較 v2 降 0.99 秒） |
+| Self-Reflection 修正觸發 | 2 次 | 4 次 | **3 次** | 穩定數據稽核兜底 |
+| 失敗案例 | TC-06、TC-08 | TC-06 | **無（0 筆）** | 全數修復 |
 
-```env
-LLM_BASE_URL=http://localhost:11434/v1
-LLM_API_KEY=ollama
-LLM_MODEL=qwen2.5:7b
-DB_PATH=./data/finance.db
-```
-
-### 步驟 4：啟動程式
-
-```bash
-# 啟動互動式記帳模式
-python src/main.py
-
-# 或執行範例 Demo
-python src/demo.py
-```
+> 完整 20 題測試明細、失敗根因分析與系統限制請參閱 `documents/evaluation_report.md` 與 `documents/個人記帳與預算超支診斷智慧代理系統_期末技術報告.docx`。
 
 ---
 
 ## 常見問題與排解方式
 
-### 1. 啟動容器時出現 `EOFError` 或無法讀取標準輸入
-
-**可能原因：** 執行 `podman run` 或 `docker run` 時沒有加上互動終端機參數。
-
-**解決方式：** 在執行指令中加入 `-it`：
-
-```bash
-podman run --rm -it --env-file .env -v ./data:/app/data expense-agent
-```
-
-### 2. Agent 無法連線 Ollama（`Connection refused`）
-
-**可能原因：** Ollama 尚未啟動、連線位址設定錯誤，或容器無法連接主機服務。
-
-**解決方式：**
-
-- 確認 Ollama 服務正在執行。
-- 確認模型已下載：`ollama list`。
-- 本機執行時，確認 `.env` 使用 `http://localhost:11434/v1`。
-- 容器執行時，確認 `.env` 使用可從容器連到主機的位址，例如 Podman 的 `host.containers.internal`。
-- 確認 Ollama 服務監聽設定、防火牆與容器網路允許連線。
-
-### 3. 本機執行時出現 `PermissionError: [Errno 13] Permission denied: '/app'`
-
-**可能原因：** 未設定 `DB_PATH`，程式便使用預設容器路徑 `/app/data/finance.db`；一般本機使用者可能沒有 `/app` 的寫入權限。
-
-**解決方式：** 在 `.env` 明確設定本機路徑：
-
-```env
-DB_PATH=./data/finance.db
-```
-
-並確認 `data/` 目錄存在且具有寫入權限。
-
-### 4. 容器執行後資料沒有保留
-
-**可能原因：** 啟動容器時沒有掛載資料目錄，資料庫只寫入容器內部。
-
-**解決方式：** 使用 Volume 掛載：
-
-```bash
--v ./data:/app/data
-```
-
-並確認程式中的 `DB_PATH` 與容器內掛載路徑一致。
-
----
-
-## 專案設定與安全提醒
-
-- **保護 `.env`**：若 `.env` 含有 API Key 或其他連線資訊，請勿將其提交至公開 GitHub 儲存庫。
-- **排除資料庫與虛擬環境**：建議在 `.gitignore` 中排除 `.env`、`.venv/`、`__pycache__/`、`data/*.db` 等本機檔案。
-- **備份資料庫**：消費紀錄儲存在 SQLite 檔案中，建議定期備份 `data/finance.db`。
-- **確認模型與服務可用**：執行 Agent 前，請先確認 Ollama 已啟動且指定模型可正常使用。
-- **注意資料正確性**：自然語言辨識可能受描述方式影響；記帳後可再使用查詢功能確認日期、類別及金額。
+1. **語音辨識報錯：`open() got an unexpected keyword argument 'metadata_errors'`**
+   `PyAV (av)` 19.x 版本移除了 `metadata_errors` 參數，或終端機抓到系統全域 Python。請於 `.venv` 執行：
+   ```powershell
+   python -m pip install --force-reinstall "av==18.1.0"
+   python -m uvicorn src.web_app:app --host 127.0.0.1 --port 8000
+   ```
+2. **首頁 404 或找不到 `index.html`**
+   確認 `static/index.html` 路徑與 `src/web_app.py` 內的 `STATIC_DIR` 一致（若使用 Podman，啟動指令已透過 `-v "${PWD}\static:/app/static"` 掛載）。
+3. **瀏覽器無法錄音或麥克風權限被封鎖**
+   請改用 **`http://localhost:8000`** 或 **`http://127.0.0.1:8000`** 開啟網頁，勿使用 `0.0.0.0`。
+4. **Agent 無法連線 Ollama（`Connection refused`）**
+   確認 `ollama serve` 正在執行且 `ollama list` 包含 `qwen2.5:7b`；容器內確認 `.env` 使用 `http://host.containers.internal:11434/v1`（Docker 用 `host.docker.internal`）。
+5. **CLI 容器出現 `EOFError`**
+   執行 `podman run` / `docker run` 啟動 `src/main.py` 時，請務必加上 `-it` 參數。
+6. **Windows PowerShell 多行 `podman run` 報錯**
+   PowerShell 不支援 Linux 的 `\` 換行符號，請直接複製上方單行指令或改用反引號 `` ` ``。
 
 ---
 
@@ -403,16 +261,9 @@ DB_PATH=./data/finance.db
 | 類別 | 使用技術 | 用途 |
 |---|---|---|
 | 程式語言 | Python 3.11 | 系統主要開發語言 |
-| Agent 架構 | ReAct | 串接推理、工具呼叫與結果觀察 |
-| 語言模型服務 | Ollama | 在本機執行大型語言模型 |
-| 預設模型 | `qwen2.5:7b` | 理解自然語言及決定工具呼叫 |
-| 工具介面 | OpenAI 相容 API／Function Calling | 讓模型選擇並呼叫財務工具 |
-| 資料庫 | SQLite | 儲存消費紀錄與預算設定 |
-| 環境管理 | `python-dotenv` | 載入 `.env` 環境變數 |
-
----
-
-## 尚未完成內容
-
-- 本專案目前還只能利用 Powershell 運行，方便操作的介面部分尚未想好所需的內容
-- 預設預算部分只是方便先進行測試時設定，未來在正式完成 Project 時會拿掉
+| Web 框架 | FastAPI + Uvicorn | 提供 Web 儀表板與 REST API 服務 |
+| 語音辨識 | `faster-whisper` + `av==18.1.0` | 本地離線語音轉繁體中文文字 |
+| Agent 架構 | ReAct + Guardrails + Self-Reflection | 多步推理、工具呼叫、防呆與數值稽核 |
+| 語言模型服務 | Ollama (`qwen2.5:7b`) | 本機大型語言模型與 Function Calling |
+| 資料庫 | SQLite 3 (WAL 模式 + 雙索引) | 儲存歷史消費紀錄與月度預算設定 |
+| 容器與測試 | Podman + `pytest` + `eval_agent.py` | 可重現容器部署與自動化評測驗證 |
