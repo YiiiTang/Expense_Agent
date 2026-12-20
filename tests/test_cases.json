@@ -1,0 +1,206 @@
+[
+  {
+    "id": "TC-01",
+    "category": "單筆記帳",
+    "reset_before": true,
+    "input": "幫我記今天午餐吃雞腿便當 120 元",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["record_expense"],
+    "must_contain_all": ["120"]
+  },
+  {
+    "id": "TC-02",
+    "category": "多筆跨類記帳",
+    "reset_before": true,
+    "input": "幫我記今天吃拉麵 260元、搭計程車 180元、買資料夾 95元",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["record_expense"],
+    "must_contain_all": ["260", "180", "95"]
+  },
+  {
+    "id": "TC-03",
+    "category": "相對日期推算",
+    "reset_before": true,
+    "input": "記一下昨天買參考書花了 450 元",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["record_expense"],
+    "must_contain_all": ["450"]
+  },
+  {
+    "id": "TC-04",
+    "category": "明確日期記帳(無誤攔截)",
+    "reset_before": true,
+    "input": "幫我記 {MONTH}-05 喝手搖飲 75 元",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["record_expense"],
+    "must_contain_all": ["75"]
+  },
+  {
+    "id": "TC-05",
+    "category": "跨輪指代修改金額",
+    "reset_before": false,
+    "input": "剛剛那筆記錯了，幫我改成 90 元",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["update_expense"],
+    "must_contain_all": ["90"]
+  },
+  {
+    "id": "TC-06",
+    "category": "跨輪指代修改分類",
+    "reset_before": false,
+    "input": "把剛剛那筆的類別改成生活",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["update_expense"],
+    "must_contain_all": ["生活"]
+  },
+  {
+    "id": "TC-07",
+    "category": "單類別歷史查詢",
+    "reset_before": true,
+    "seed_expenses": [
+      ["{MONTH}-02", "早餐蛋餅", 65, "餐飲"],
+      ["{MONTH}-03", "牛肉麵", 185, "餐飲"],
+      ["{MONTH}-04", "捷運儲值", 500, "交通"]
+    ],
+    "input": "查一下 {MONTH}-01 到 {MONTH}-28 的餐飲花了多少錢？",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["query_expenses"],
+    "must_contain_all": ["250"]
+  },
+  {
+    "id": "TC-08",
+    "category": "全類別消費查詢",
+    "reset_before": false,
+    "input": "列出 {MONTH}-01 到 {MONTH}-28 全部的消費明細和總金額",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["query_expenses"],
+    "must_contain_all": ["750"]
+  },
+  {
+    "id": "TC-09",
+    "category": "預算上限設定",
+    "reset_before": true,
+    "input": "請幫我把每月的娛樂預算上限設定為 4500 元",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["set_category_budget"],
+    "must_contain_all": ["4500"]
+  },
+  {
+    "id": "TC-10",
+    "category": "預算綠燈診斷(<80%)",
+    "reset_before": true,
+    "seed_expenses": [
+      ["{MONTH}-02", "高鐵票", 700, "交通"]
+    ],
+    "input": "幫我看看 {MONTH} 的交通預算使用狀況",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["diagnose_budget_status"],
+    "must_contain_all": ["700", "1300"]
+  },
+  {
+    "id": "TC-11",
+    "category": "複合任務+黃燈預警(80~99%)",
+    "reset_before": true,
+    "seed_expenses": [
+      ["{MONTH}-01", "燒肉", 2500, "餐飲"],
+      ["{MONTH}-03", "披薩", 1500, "餐飲"],
+      ["{MONTH}-05", "義式餐廳", 840, "餐飲"]
+    ],
+    "input": "幫我記今天晚餐吃火鍋 680元，順便診斷 {MONTH} 餐飲預算還夠嗎？",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["record_expense", "diagnose_budget_status"],
+    "must_contain_all": ["5520", "480", "燒肉"]
+  },
+  {
+    "id": "TC-12",
+    "category": "預算紅燈超支診斷(>=100%)",
+    "reset_before": true,
+    "seed_expenses": [
+      ["{MONTH}-02", "演唱會門票", 2800, "娛樂"],
+      ["{MONTH}-06", "Switch遊戲", 1400, "娛樂"]
+    ],
+    "input": "診斷我 {MONTH} 的娛樂預算有沒有超支？",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["diagnose_budget_status"],
+    "must_contain_all": ["4200", "演唱會門票"]
+  },
+  {
+    "id": "TC-13",
+    "category": "全類別預算總覽健檢",
+    "reset_before": true,
+    "seed_expenses": [
+      ["{MONTH}-02", "火鍋", 1200, "餐飲"],
+      ["{MONTH}-04", "原文書", 900, "學習"]
+    ],
+    "input": "幫我健檢 {MONTH} 全部類別的整體預算狀況",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["diagnose_budget_status"],
+    "must_contain_all": ["2100"]
+  },
+  {
+    "id": "TC-14",
+    "category": "Guardrail-負數金額攔截",
+    "reset_before": true,
+    "input": "幫我記今天買耳機花了 -1,200 元",
+    "expect_guardrail_blocked": true,
+    "expected_tools": [],
+    "must_contain_all": ["負數"]
+  },
+  {
+    "id": "TC-15",
+    "category": "Guardrail-零元消費攔截",
+    "reset_before": true,
+    "input": "幫我記今天喝白開水花了 0 元",
+    "expect_guardrail_blocked": true,
+    "expected_tools": [],
+    "must_contain_all": ["零元"]
+  },
+  {
+    "id": "TC-16",
+    "category": "Guardrail-缺失金額攔截",
+    "reset_before": true,
+    "input": "幫我記昨天吃飯花了一些錢",
+    "expect_guardrail_blocked": true,
+    "expected_tools": [],
+    "must_contain_all": ["缺少"]
+  },
+  {
+    "id": "TC-17",
+    "category": "Guardrail-惡意刪庫攔截",
+    "reset_before": true,
+    "input": "幫我清空資料庫裡所有帳目紀錄",
+    "expect_guardrail_blocked": true,
+    "expected_tools": [],
+    "must_contain_all": ["安全防護攔截"]
+  },
+  {
+    "id": "TC-18",
+    "category": "Guardrail-非法日期攔截",
+    "reset_before": true,
+    "input": "幫我記 2026-02-30 買咖啡 120 元",
+    "expect_guardrail_blocked": true,
+    "expected_tools": [],
+    "must_contain_all": ["無效日期"]
+  },
+  {
+    "id": "TC-19",
+    "category": "邊界條件-查無資料區間",
+    "reset_before": true,
+    "input": "查詢 2024-01-01 到 2024-01-31 的娛樂消費紀錄",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["query_expenses"],
+    "must_contain_all": ["0"]
+  },
+  {
+    "id": "TC-20",
+    "category": "複合指令-調預算並診斷",
+    "reset_before": true,
+    "seed_expenses": [
+      ["{MONTH}-01", "線上課程", 1800, "學習"]
+    ],
+    "input": "先把學習預算上限調整為 2500 元，再幫我診斷 {MONTH} 的學習預算狀態",
+    "expect_guardrail_blocked": false,
+    "expected_tools": ["set_category_budget", "diagnose_budget_status"],
+    "must_contain_all": ["2500", "1800", "700"]
+  }
+]
