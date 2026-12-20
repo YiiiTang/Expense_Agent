@@ -1,17 +1,26 @@
 FROM python:3.11-slim
 
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    DB_PATH=/app/data/finance.db \
+    TRACE_LOG_PATH=/app/logs/trace.jsonl \
+    WHISPER_CACHE_DIR=/app/models
+
 WORKDIR /app
 
-# 複製套件清單並安裝
+# 安裝 ffmpeg 以支援瀏覽器 webm/ogg/mp4 等各式錄音格式解碼
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 複製原始碼並建立資料目錄
 COPY src/ ./src/
-RUN mkdir -p /app/data
+COPY tests/ ./tests/
 
-# 設定預設資料庫路徑與環境變數
-ENV DB_PATH=/app/data/finance.db
-ENV PYTHONUNBUFFERED=1
+RUN mkdir -p /app/data /app/logs /app/models /app/documents
 
-CMD ["python", "src/main.py"]
+EXPOSE 8000
+
+CMD ["uvicorn", "src.web_app:app", "--host", "0.0.0.0", "--port", "8000"]
